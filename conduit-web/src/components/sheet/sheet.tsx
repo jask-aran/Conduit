@@ -290,6 +290,7 @@ export function SheetEditor(props: { host: SheetHost; id: string; name: string; 
   const wholeOf = (area: SheetRange, kind: "rows" | "cols") => { const size = model()?.size(); return Boolean(size && (kind === "cols" ? area.top === 0 && area.bottom >= size.rows - 1 : area.left === 0 && area.right >= size.cols - 1)); };
   // Whole columns and rows by their letters and numbers (C:G, 3:9), as the field takes them.
   const addressOf = (area: SheetRange) => wholeOf(area, "cols") && !wholeOf(area, "rows") ? `${colName(area.left)}:${colName(area.right)}` : wholeOf(area, "rows") && !wholeOf(area, "cols") ? `${area.top + 1}:${area.bottom + 1}` : rangeA1(area);
+  const shownAddress = () => address() ?? (several() && activeCell() ? a1(activeCell()!.row, activeCell()!.col) : at() ? addressOf(at()!) : "");
   const span = (kind: "rows" | "cols", one: number) => {
     const area = at(), [from, to] = !area ? [one, one] : kind === "cols" ? [area.left, area.right] : [area.top, area.bottom];
     const whole = area && wholeOf(area, kind) && one >= from && one <= to && to > from;
@@ -996,7 +997,8 @@ export function SheetEditor(props: { host: SheetHost; id: string; name: string; 
       if (redo) history.redo(); else history.undo();
     }}>
     <div class="ui-spreadsheet-bar">
-      <Input ref={addressField} class="ui-spreadsheet-address ui-frost ui-frost-raised" aria-label="Cell" spellcheck={false} value={address() ?? (several() && activeCell() ? a1(activeCell()!.row, activeCell()!.col) : at() ? addressOf(at()!) : "")} onFocus={(event) => event.currentTarget.select()} onInput={(event) => setAddress(event.currentTarget.value)}
+      {/* Only what is typed into it while focused is held: Ctrl+Z with the keyboard on the page undoes the field's last typing (the browser's own undo), unfocused. */}
+      <Input ref={addressField} class="ui-spreadsheet-address ui-frost ui-frost-raised" aria-label="Cell" spellcheck={false} value={shownAddress()} onFocus={(event) => event.currentTarget.select()} onInput={(event) => { const field = event.currentTarget; if (document.activeElement === field) setAddress(field.value); else field.value = shownAddress(); }}
         onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); go(); } else if (event.key === "Escape") { setAddress(null); grid()?.focus(); } }} onBlur={() => setAddress(null)} />
       {/* The formula bar edits the selected cell: focused, it opens the cell to edit as F2 does. */}
       <Frost lift="raised" ref={formula} class="ui-input ui-spreadsheet-formula" onFocusIn={() => { const area = at(); if (area && !editor.editing()) editor.begin({ row: area.top, col: area.left }, "edit", "bar"); }}>
