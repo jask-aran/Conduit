@@ -156,6 +156,8 @@ export function mountGrid(element: HTMLElement, options: GridOptions): SheetGrid
   // The ranges selected besides the active one (Ctrl and a click or drag, Shift+F8), by the sheet's rows, in the order picked: the active range stands
   // among them at `slot`, so Enter and Tab go round them all in that order. Each is washed as the active range is.
   let others: readonly SheetRange[] = [], slot = 0, otherMarks: Mark[] = [];
+  // A fill dragged across the frozen rows' edge (`across`): drawn as it goes, and the grid's own fill kept out.
+  let preview: Mark[] = [], filling = false;
 
   // The grid runs on past what the sheet holds, as a spreadsheet's does: a cell written out there makes the sheet reach it (the hub's `set`).
   // The rows frozen are the head's; the body hides them, as it does the rows hidden.
@@ -223,7 +225,7 @@ export function mountGrid(element: HTMLElement, options: GridOptions): SheetGrid
     return [...band(0, row, col, 1), ...band(col + 1, row, size.cols - col - 1, 1), ...band(col, 0, 1, row), ...band(col, row + 1, 1, rows - row - 1)];
   };
   const marksOf = (p: Part): Highlight[] | undefined => {
-    const list = [...focusOf(p), ...[...otherMarks, ...references, ...findMarks(), ...comments].flatMap((one) => { const drawn = clip(p, one.range); return drawn ? [{ color: one.color(look), range: rect({ ...drawn, right: Math.min(drawn.right, size.cols - 1) }), style: one.style }] : []; })];
+    const list = [...focusOf(p), ...[...otherMarks, ...references, ...findMarks(), ...comments, ...preview].flatMap((one) => { const drawn = clip(p, one.range); return drawn ? [{ color: one.color(look), range: rect({ ...drawn, right: Math.min(drawn.right, size.cols - 1) }), style: one.style }] : []; })];
     return list.length ? list : undefined;
   };
   /**
@@ -305,11 +307,14 @@ export function mountGrid(element: HTMLElement, options: GridOptions): SheetGrid
   };
   /** Enter (`down`) or Tab in a selection of more than one cell: the active cell goes round it, the selection kept; false where it is one cell. */
   const round = (p: Part, down: boolean, by: number) => {
-    const cell = p.current.current?.cell, block = p.current.current?.range;
-    if (!cell || !block || p.current.columns.length || p.current.rows.length) return false;
+    const now = p.current.current;
+    if (!now || p.current.columns.length || p.current.rows.length) return false;
+    // Across the frozen rows' edge, it goes by the lines of both parts (`lineOf`), the selection kept whole.
+    const area = spans() ? picked() : null, at = area && activeCell(), line = (row: number) => area ? rowOfLine(row) : p.map.sheet(row);
+    const cell: Item = at ? [at.col, lineOf(at.row)] : now.cell, block = area ? { x: area.left, y: lineOf(area.top), width: area.right - area.left + 1, height: lineOf(area.bottom) - lineOf(area.top) + 1 } : now.range;
     // A lone merge is one cell: Enter and Tab leave it from its far edge.
-    const merge = mergeAt(p.map.sheet(cell[1]), cell[0]), right = block.x + block.width - 1, bottom = block.y + block.height - 1;
-    const lone = block.width * block.height < 2 || Boolean(merge && block.x === merge.left && right === merge.right && p.map.sheet(block.y) === merge.top && p.map.sheet(bottom) === merge.bottom);
+    const merge = mergeAt(line(cell[1]), cell[0]), right = block.x + block.width - 1, bottom = block.y + block.height - 1;
+    const lone = block.width * block.height < 2 || Boolean(merge && block.x === merge.left && right === merge.right && line(block.y) === merge.top && line(bottom) === merge.bottom);
     // From the active range's last cell (its first, going back) they go on to the next range in the order picked, at its first cell (its last).
     const last = hiddenCols.has(right) ? nextShown(right, -1) : right;
     if (others.length && (lone || (by > 0 ? cell[0] === last && cell[1] === bottom : cell[0] === shownAt(block.x) && cell[1] === block.y))) {
@@ -326,10 +331,30 @@ export function mountGrid(element: HTMLElement, options: GridOptions): SheetGrid
     let [col, row] = cell;
     if (down) { row += by; if (row < block.y || row > bottom) { row = by > 0 ? block.y : bottom; col = across(col); } }
     else { const next = nextShown(col, by); if (next !== col && next >= block.x && next <= right) col = next; else { col = by > 0 ? shownAt(block.x) : right; row = row + by < block.y ? bottom : row + by > bottom ? block.y : row + by; } }
-    choose(p, { ...p.current, current: { ...p.current.current!, cell: [col, row] } }); api.show(p.map.sheet(row), col);
+    if (area) { const to = rowOfLine(row); select(area, others, slot, { row: to, col }); if (partOf(to) !== p) partOf(to).editor?.focus(); api.show(to, col); return true; }
+    choose(p, { ...p.current, current: { ...now, cell: [col, row] } }); api.show(p.map.sheet(row), col);
     if (others.length) tell();
     return true;
   };
+  // With rows frozen, the rows of both parts as one run of lines, the head's then the body's: the keys and the pointer go across the edge by them.
+  const headLines = () => frozenRows ? size.head : 0;
+  const lineOf = (row: number) => partOf(row) === head ? head.map.drawn(row) : headLines() + body.map.drawn(row);
+  const rowOfLine = (line: number) => line < headLines() ? head.map.sheet(line) : body.map.sheet(line - headLines());
+  const activeCell = () => { const cell = owner.current.current?.cell; return cell && { row: owner.map.sheet(cell[1]), col: cell[0] }; };
+  /** The selection's corner across from the active cell, by the sheet's rows. */
+  const farCorner = () => {
+    const area = picked(), cell = activeCell();
+    return area && cell && { row: area.top === cell.row ? area.bottom : area.top, col: area.left === cell.col ? area.right : area.left };
+  };
+  /** The selection from the active cell to a cell of the sheet's, the other ranges kept: across the frozen rows' edge each part draws its share. */
+  const stretch = (to: { row: number; col: number }) => {
+    const cell = activeCell();
+    if (!cell) return;
+    select({ top: Math.min(cell.row, to.row), bottom: Math.max(cell.row, to.row), left: Math.min(cell.col, to.col), right: Math.max(cell.col, to.col) }, others, slot, cell);
+    api.show(to.row, to.col);
+  };
+  /** Whether the selection is a block of cells with a share in each part. */
+  const spans = () => { const area = picked(); return Boolean(frozenRows && area && !owner.current.columns.length && !owner.current.rows.length && clip(head, area) && clip(body, area)); };
   /** The selection from the active cell to a drawn cell, the active cell kept, as Shift and a jump make it. */
   const extendTo = (p: Part, cell: Item, to: readonly [number, number]) => {
     choose(p, { columns: CompactSelection.empty(), rows: CompactSelection.empty(), current: { cell: [cell[0], cell[1]], range: { x: Math.min(cell[0], to[0]), y: Math.min(cell[1], to[1]), width: Math.abs(cell[0] - to[0]) + 1, height: Math.abs(cell[1] - to[1]) + 1 }, rangeStack: [] } });
@@ -348,6 +373,21 @@ export function mountGrid(element: HTMLElement, options: GridOptions): SheetGrid
     if (!list) { list = []; for (let n = 0; n < end; n++) if (options.filled.has(p.map.sheet(n), col)) { if (list.length && list.at(-1) === n - 1) list[list.length - 1] = n; else list.push(n, n); } byCol.set(col, list); }
     return list;
   };
+  /** Ctrl and an arrow up or down from line `n` by a column's runs: to the end of the run it is in and goes on in, else to the next run's near end, else to the edge. */
+  const jump = (list: number[], n: number, dir: number, end: number) => {
+    if (n + dir < 0 || n + dir >= end) return n;
+    let lo = 0, hi = list.length / 2;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (list[2 * mid + 1]! < n) lo = mid + 1; else hi = mid; }
+    const i = lo, inside = i < list.length / 2 && list[2 * i]! <= n;
+    if (inside && n + dir >= list[2 * i]! && n + dir <= list[2 * i + 1]!) return dir > 0 ? list[2 * i + 1]! : list[2 * i]!;
+    const next = dir > 0 ? (inside ? i + 1 : i) : i - 1;
+    return next >= 0 && next < list.length / 2 ? (dir > 0 ? list[2 * next]! : list[2 * next + 1]!) : dir > 0 ? end - 1 : 0;
+  };
+  /** A column's runs over both parts' lines, the head's then the body's, a run across their edge one run. */
+  const runsOver = (col: number) => {
+    const top = filledRun(head, col, size.head), under = filledRun(body, col, size.rows).map((n) => n + size.head);
+    return top.length && under.length && top.at(-1) === size.head - 1 && under[0] === size.head ? [...top.slice(0, -1), ...under.slice(1)] : [...top, ...under];
+  };
   let lastUsed: { row: number; col: number } | null = null;
   /** How far from a dropdown cell's left its pill reaches (cell-draw.ts), where a click opens its options too. */
   const pillReach = (value: unknown) => {
@@ -361,6 +401,35 @@ export function mountGrid(element: HTMLElement, options: GridOptions): SheetGrid
     if (!list) { list = []; for (let at = 0, cols = model.size().cols; at < cols; at++) if (model.input(row, at) !== "") list.push(at); filledRows.set(row, list); }
     for (let n = list.length - 1; n >= 0; n--) if (list[n]! < col) return list[n]!;
     return -1;
+  };
+  /** The series from `source` filled over `into` (which holds it), in lines `sheetOf` turns into the sheet's rows: a part's drawn rows, or both parts' (`lineOf`). */
+  const fillPattern = (sheetOf: (line: number) => number, source: SheetRange, into: SheetRange) => {
+    const rows = Array.from({ length: source.bottom - source.top + 1 }, (_, y) => sheetOf(source.top + y));
+    const direction = into.bottom > source.bottom ? "down" : into.top < source.top ? "up" : into.right > source.right ? "right" : "left";
+    const top = direction === "down" ? source.bottom + 1 : direction === "up" ? into.top : source.top, bottom = direction === "up" ? source.top - 1 : direction === "down" ? into.bottom : source.bottom;
+    // The columns shown, of the source and of what is filled; the series runs on over them as if the hidden ones were not there.
+    const sourceCols = colsFrom(source.left, Infinity, source.right), cols = colsFrom(direction === "right" ? source.right + 1 : into.left, Infinity, direction === "left" ? source.left - 1 : into.right);
+    const added = direction === "right" || direction === "left" ? cols.length : bottom - top + 1;
+    if (added <= 0 || !sourceCols.length) return;
+    const cells = rows.map((row) => sourceCols.map((col) => ({ input: model.input(row, col), value: model.value(row, col), dated: options.columns.dated(row, col) })));
+    const vertical = direction === "up" || direction === "down", back = direction === "up" || direction === "left", filled = Array.from({ length: bottom - top + 1 }, (_, n) => sheetOf(top + n));
+    const src = vertical ? rows : sourceCols, dst = vertical ? filled : cols, first = vertical ? rows[0]! : source.left, span = vertical ? rows.at(-1)! - first + 1 : source.right - first + 1;
+    let values = seriesFill(cells, direction, added, counting), from: SheetRange | undefined = { top: rows[0]!, bottom: rows.at(-1)!, left: source.left, right: source.right };
+    // The hub moves each formula from the source line at its place in the whole of `from`, hidden lines and all. Where that is not the line the
+    // page's series repeats (a hidden line in or beside a source of more than one), each formula is moved here instead (another tab's
+    // references then stay as they are).
+    const repeats = (i: number) => src[sourceLine(src.length, dst.length, i, back)]!;
+    if (dst.some((line, i) => first + (((line - first) % span) + span) % span !== repeats(i))) {
+      const moved = (input: string, i: number) => { if (!input.startsWith("=")) return input; const by = dst[i]! - repeats(i); return shiftRefs(input, vertical ? by : 0, vertical ? 0 : by); };
+      values = values.map((line, r) => line.map((input, c) => moved(input, vertical ? r : c)));
+      from = undefined;
+    }
+    // Into the rows and columns shown: each run of them between hidden ones is filled on its own.
+    for (let start = top, drawn = top; drawn <= bottom; drawn++) if (drawn === bottom || sheetOf(drawn + 1) !== sheetOf(drawn) + 1) {
+      let at = 0;
+      for (const run of runsOf(cols)) { events.fill({ top: sheetOf(start), bottom: sheetOf(drawn), left: run[0]!, right: run.at(-1)! }, values.slice(start - top, drawn - top + 1).map((line) => line.slice(at, at + run.length)), from); at += run.length; }
+      start = drawn + 1;
+    }
   };
   // Made once a part: a new function or object for the grid on each render has it work everything out again, the cost of each arrow-key move.
   let sizing: { col: number; moved: boolean } | undefined;
@@ -389,32 +458,8 @@ export function mountGrid(element: HTMLElement, options: GridOptions): SheetGrid
     onFillPattern: ({ patternSource, fillDestination, preventDefault }) => {
       preventDefault();
       if (others.length) return events.refused();
-      const source = range(patternSource), into = range(fillDestination), rows = Array.from({ length: patternSource.height }, (_, y) => p.map.sheet(source.top + y));
-      const direction = into.bottom > source.bottom ? "down" : into.top < source.top ? "up" : into.right > source.right ? "right" : "left";
-      const top = direction === "down" ? source.bottom + 1 : direction === "up" ? into.top : source.top, bottom = direction === "up" ? source.top - 1 : direction === "down" ? into.bottom : source.bottom;
-      // The columns shown, of the source and of what is filled; the series runs on over them as if the hidden ones were not there.
-      const sourceCols = colsFrom(source.left, Infinity, source.right), cols = colsFrom(direction === "right" ? source.right + 1 : into.left, Infinity, direction === "left" ? source.left - 1 : into.right);
-      const added = direction === "right" || direction === "left" ? cols.length : bottom - top + 1;
-      if (added <= 0 || !sourceCols.length) return;
-      const cells = rows.map((row) => sourceCols.map((col) => ({ input: model.input(row, col), value: model.value(row, col), dated: options.columns.dated(row, col) })));
-      const vertical = direction === "up" || direction === "down", back = direction === "up" || direction === "left", filled = Array.from({ length: bottom - top + 1 }, (_, n) => p.map.sheet(top + n));
-      const src = vertical ? rows : sourceCols, dst = vertical ? filled : cols, first = vertical ? rows[0]! : source.left, span = vertical ? rows.at(-1)! - first + 1 : source.right - first + 1;
-      let values = seriesFill(cells, direction, added, counting), from: SheetRange | undefined = { top: rows[0]!, bottom: rows.at(-1)!, left: source.left, right: source.right };
-      // The hub moves each formula from the source line at its place in the whole of `from`, hidden lines and all. Where that is not the line the
-      // page's series repeats (a hidden line in or beside a source of more than one), each formula is moved here instead (another tab's
-      // references then stay as they are).
-      const repeats = (i: number) => src[sourceLine(src.length, dst.length, i, back)]!;
-      if (dst.some((line, i) => first + (((line - first) % span) + span) % span !== repeats(i))) {
-        const moved = (input: string, i: number) => { if (!input.startsWith("=")) return input; const by = dst[i]! - repeats(i); return shiftRefs(input, vertical ? by : 0, vertical ? 0 : by); };
-        values = values.map((line, r) => line.map((input, c) => moved(input, vertical ? r : c)));
-        from = undefined;
-      }
-      // Into the rows and columns shown: each run of them between hidden ones is filled on its own.
-      for (let start = top, drawn = top; drawn <= bottom; drawn++) if (drawn === bottom || p.map.sheet(drawn + 1) !== p.map.sheet(drawn) + 1) {
-        let at = 0;
-        for (const run of runsOf(cols)) { events.fill({ top: p.map.sheet(start), bottom: p.map.sheet(drawn), left: run[0]!, right: run.at(-1)! }, values.slice(start - top, drawn - top + 1).map((line) => line.slice(at, at + run.length)), from); at += run.length; }
-        start = drawn + 1;
-      }
+      // A fill dragged across the frozen rows' edge is the sheet's own (`across`).
+      if (!filling) fillPattern(p.map.sheet, range(patternSource), range(fillDestination));
     },
     getRowThemeOverride: (drawn) => lineCut(p, drawn) ? NO_LINE : undefined,
     // A press on a letter's edge let go unmoved sizes nothing: the grid would give its least width (as it does every other selected column), and the
@@ -472,6 +517,13 @@ export function mountGrid(element: HTMLElement, options: GridOptions): SheetGrid
         const col = step[0] ? nextShown(cell[0], step[0]) : cell[0], drawn = cell[1] + step[1];
         if (drawn >= 0 && drawn < (p === head ? size.head : size.rows)) { event.cancel(); const row = p.map.sheet(drawn); api.select({ top: row, bottom: row, left: col, right: col }); return; }
       }
+      // With rows frozen, Shift (or extend mode) and an arrow or Page Down or Up move the far corner over both parts as one grid.
+      const lined = headLines() > 0 && !p.current.columns.length && !p.current.rows.length && !event.altKey && !event.ctrlKey && !event.metaKey, far = lined ? farCorner() : null;
+      const paging = event.key === "PageDown" ? 1 : event.key === "PageUp" ? -1 : 0, by = step ? step[1] : paging * Math.max(1, body.view.height - 1);
+      if (far && (step || (paging && event.shiftKey)) && (event.shiftKey || options.columns.extending())) {
+        event.cancel(); event.preventDefault();
+        return stretch({ row: rowOfLine(Math.max(0, Math.min(headLines() + size.rows - 1, lineOf(far.row) + by))), col: step?.[0] ? nextShown(far.col, step[0]) : far.col });
+      }
       // In extend mode (F8) a plain arrow moves the selection's far corner, as Shift and the arrow do.
       if (step && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && options.columns.extending()) {
         event.cancel();
@@ -484,20 +536,21 @@ export function mountGrid(element: HTMLElement, options: GridOptions): SheetGrid
         event.cancel();
         const range = p.current.current?.range, filled = (col: number, drawn: number) => options.filled.has(p.map.sheet(drawn), col);
         const vertical = step[1] !== 0, dir = vertical ? step[1] : step[0];
+        // Up or down with rows frozen, by the lines of both parts, from the far corner of a selection across their edge.
+        const corner = vertical && headLines() > 0 && !p.current.columns.length && !p.current.rows.length ? (event.shiftKey ? farCorner() : activeCell()) : null;
+        if (corner) {
+          const row = rowOfLine(jump(runsOver(corner.col), lineOf(corner.row), dir, headLines() + size.rows));
+          if (event.shiftKey) return stretch({ row, col: corner.col });
+          api.select({ top: row, bottom: row, left: corner.col, right: corner.col });
+          if (partOf(row) !== p) partOf(row).editor?.focus();
+          return;
+        }
         const far = !event.shiftKey || !range ? cell : [range.x === cell[0] ? range.x + range.width - 1 : range.x, range.y === cell[1] ? range.y + range.height - 1 : range.y] as const;
         const line = vertical || !hiddenCols.size ? null : Array.from({ length: size.cols }, (_, col) => col).filter((col) => !hiddenCols.has(col)), of = (n: number) => line ? line[n]! : n;
         const end = vertical ? (p === head ? size.head : size.rows) : line ? line.length : size.cols, at = (n: number) => vertical ? filled(far[0], n) : filled(of(n), far[1]);
         let n = vertical ? far[1] : line ? Math.max(0, line.findIndex((col) => col >= far[0])) : far[0];
-        if (n + dir >= 0 && n + dir < end && vertical) {
-          // By the column's runs: to the end of the run it is in and goes on in, else to the next run's near end, else to the edge.
-          const list = filledRun(p, far[0], end);
-          let i = 0, lo = 0, hi = list.length / 2;
-          while (lo < hi) { const mid = (lo + hi) >> 1; if (list[2 * mid + 1]! < n) lo = mid + 1; else hi = mid; }
-          i = lo;
-          const inside = i < list.length / 2 && list[2 * i]! <= n;
-          if (inside && n + dir >= list[2 * i]! && n + dir <= list[2 * i + 1]!) n = dir > 0 ? list[2 * i + 1]! : list[2 * i]!;
-          else { const next = dir > 0 ? (inside ? i + 1 : i) : i - 1; n = next >= 0 && next < list.length / 2 ? (dir > 0 ? list[2 * next]! : list[2 * next + 1]!) : dir > 0 ? end - 1 : 0; }
-        } else if (n + dir >= 0 && n + dir < end) {
+        if (vertical) n = jump(filledRun(p, far[0], end), n, dir, end);
+        else if (n + dir >= 0 && n + dir < end) {
           if (at(n) && at(n + dir)) while (n + dir >= 0 && n + dir < end && at(n + dir)) n += dir;
           else { n += dir; while (!at(n) && n + dir >= 0 && n + dir < end) n += dir; }
         }
@@ -509,7 +562,7 @@ export function mountGrid(element: HTMLElement, options: GridOptions): SheetGrid
       if (event.key === "End" && (event.ctrlKey || event.metaKey) && !event.altKey) {
         event.cancel();
         const { row, col } = lastUsed ??= options.filled.last();
-        if (event.shiftKey) extendTo(p, cell, [col, p.map.drawn(row)]); else api.select({ top: row, bottom: row, left: col, right: col });
+        if (event.shiftKey && headLines()) stretch({ row, col }); else if (event.shiftKey) extendTo(p, cell, [col, p.map.drawn(row)]); else api.select({ top: row, bottom: row, left: col, right: col });
         return;
       }
       const ctrl = event.ctrlKey || event.metaKey, { view } = p, block = p.current.current?.range;
@@ -752,6 +805,7 @@ export function mountGrid(element: HTMLElement, options: GridOptions): SheetGrid
       ctx.fillStyle = ink;
     }, [cellLook, theme]);
     const shared = { ...core, columns, freezeColumns, drawCell, drawHeader, theme: theme.grid as Partial<Theme> };
+    // The fill handle stands at the selection's lower right: across the frozen rows' edge, in the body's share alone (`fillHandle` on the head).
     // The head is as tall as its letters and rows: it never scrolls up or down.
     const headRows = size.head, headHeight = theme.header + Array.from({ length: headRows }, (_, drawn) => { const h = rowHeight.head; return typeof h === "number" ? h : h(drawn); }).reduce((sum, h) => sum + h, 0);
     // Sideways, the two parts scroll as one: a scroll of either moves the other, and the wheel over the head scrolls the body. Listened for on
@@ -767,7 +821,7 @@ export function mountGrid(element: HTMLElement, options: GridOptions): SheetGrid
     const view = (p: Part, props: Pick<DataEditorProps, "rows" | "getCellContent"> & Partial<DataEditorProps>) => createElement("div", { ref: refs[p === head ? "head" : "body"].host, className: p === head ? "ui-spreadsheet-frozen" : "ui-spreadsheet-rows", style: p === head ? { height: `${headHeight}px` } : undefined },
       createElement(DataEditorCore, { ...handlers[p === head ? "head" : "body"], ...shared, ...props, drawFocusRing: owner === p, renderers: renderers[p === head ? "head" : "body"], ref: refs[p === head ? "head" : "body"].editor, ...props }));
     return createElement("div", { className: "ui-spreadsheet-views" },
-      frozen ? view(head, { rows: headRows, getCellContent: content.head, rowHeight: rowHeight.head, headerHeight: theme.header, gridSelection: headSelection, highlightRegions: marks.head }) : null,
+      frozen ? view(head, { fillHandle: !spans(), rows: headRows, getCellContent: content.head, rowHeight: rowHeight.head, headerHeight: theme.header, gridSelection: headSelection, highlightRegions: marks.head }) : null,
       view(body, { rows, getCellContent: content.body, rowHeight: rowHeight.body, headerHeight: frozen ? 0 : theme.header, gridSelection: bodySelection, highlightRegions: marks.body }));
   }
 
@@ -837,6 +891,45 @@ export function mountGrid(element: HTMLElement, options: GridOptions): SheetGrid
       .filter((part) => part.top <= part.bottom && part.left <= part.right));
     if (left.length) select(left.at(-1)!, left.slice(0, -1)); else { setOthers([]); tell(); }
   };
+  /**
+   * With rows frozen, Shift and a press in the other part, or on a selection across the edge, extends it there; a drag from a cell, or from the fill
+   * handle, into the other part goes on there, the grid's own (which stays in its part) kept out, and held past the body's edge scrolls it on.
+   */
+  const across = (event: PointerEvent) => {
+    if (!headLines() || event.button !== 0 || event.altKey || event.cancelBubble || owner.current.columns.length || owner.current.rows.length) return;
+    const cell = api.cellAt(event.clientX, event.clientY), area = picked();
+    if (!cell || !area || !activeCell()) return;
+    if (event.shiftKey) {
+      if (event.ctrlKey || event.metaKey || (partOf(cell.row) === owner && !spans())) return;
+      event.preventDefault(); event.stopPropagation();
+      return stretch(cell);
+    }
+    // The fill handle stands at the selection's lower right.
+    const edge = api.bounds(area), fill = Boolean(edge && Math.abs(event.clientX - edge.left - edge.width) <= COL_EDGE && Math.abs(event.clientY - edge.top - edge.height) <= COL_EDGE);
+    const start = fill ? partOf(area.bottom) : partOf(cell.row), frame = body.host?.getBoundingClientRect(), lines = (one: SheetRange) => ({ ...one, top: lineOf(one.top), bottom: lineOf(one.bottom) });
+    let x = event.clientX, y = event.clientY, taken = false, tick = 0, stepped = 0, into: SheetRange | null = null;
+    const follow = (now: number) => {
+      tick = requestAnimationFrame(follow);
+      if (!frame) return;
+      const to = api.cellAt(x, Math.min(y, frame.bottom - 2));
+      if (!to || (!taken && partOf(to.row) === start)) return;
+      taken = holding = true; filling = fill;
+      if (y >= frame.bottom && now - stepped > SWEEP_STEP) { stepped = now; body.editor?.scrollTo(body.view.x, Math.min(size.rows - 1, body.map.drawn(to.row) + 1), "vertical"); }
+      if (!fill) { const far = farCorner(); if (!far || far.row !== to.row || far.col !== to.col) stretch(to); return; }
+      // Filled up or down only, as far as the row the pointer is on.
+      const next = to.row > area.bottom ? { ...area, bottom: to.row } : to.row < area.top ? { ...area, top: to.row } : area;
+      if (into && next.top === into.top && next.bottom === into.bottom) return;
+      into = next; preview = [{ color: (now) => String(now.grid.accentLight), range: next, style: "dashed" }]; drive.marks?.();
+    };
+    const move = (moved: PointerEvent) => { x = moved.clientX; y = moved.clientY; };
+    const up = () => {
+      cancelAnimationFrame(tick); removeEventListener("pointermove", move); removeEventListener("pointerup", up); removeEventListener("pointercancel", up);
+      if (into && into !== area) { preview = []; drive.marks?.(); fillPattern(rowOfLine, lines(area), lines(into)); select(into); }
+      // The grid's own let-go, after this, is kept out.
+      if (taken) setTimeout(() => { holding = filling = false; });
+    };
+    addEventListener("pointermove", move); addEventListener("pointerup", up); addEventListener("pointercancel", up); tick = requestAnimationFrame(follow);
+  };
   // Ctrl and a press on a cell adds a range from it, unless the cell has a link, which Ctrl and a click follows.
   const press = (event: PointerEvent) => {
     const add = event.button === 0 && (event.ctrlKey || event.metaKey) && !event.shiftKey, cell = add ? api.cellAt(event.clientX, event.clientY) : null, value = cell && model.value(cell.row, cell.col);
@@ -845,7 +938,7 @@ export function mountGrid(element: HTMLElement, options: GridOptions): SheetGrid
   };
   // A drag from the active cell (or its fill handle) moves no cell the grid would focus: the pane, which takes focus on a press, would keep the keyboard.
   const letGo = () => { const was = pressing; pressing = null; if (was?.within && was.cell) deselect(was.cell); if (was && document.activeElement?.contains(element)) owner.editor?.focus(); };
-  element.addEventListener("pointerdown", sweep); element.addEventListener("pointerdown", extend, true); element.addEventListener("pointerdown", press, true); addEventListener("pointerup", letGo);
+  element.addEventListener("pointerdown", sweep); element.addEventListener("pointerdown", extend, true); element.addEventListener("pointerdown", press, true); element.addEventListener("pointerdown", across, true); addEventListener("pointerup", letGo);
   // A double click on a column letter's edge, or a row number's, fits that column or row to what it shows.
   const autofit = (event: MouseEvent) => {
     const p = partAt(event.clientY), letters = frozenRows ? head : body, top = (letters.host ?? element).getBoundingClientRect().top;
@@ -952,14 +1045,13 @@ export function mountGrid(element: HTMLElement, options: GridOptions): SheetGrid
     const lone = given && given.top === given.bottom && given.left === given.right ? partOf(given.top) : null, shownRow = lone && lone.map.hidden(given!.top) ? lone.map.sheet(lone.map.drawn(given!.top)) : null;
     const col = lone ? shownAt(given!.left) : null, shownTo = given && lone ? { top: shownRow ?? given.top, bottom: shownRow ?? given.top, left: col!, right: col! } : given, to = shownTo && grown(shownTo);
     // Held at once, not at React's next render: `whole` and the grid's own focus read it straight after. A range across the frozen rows' edge
-    // is drawn in both parts, the cursor in the part of its first row.
-    const into = to ? partOf(to.top) : body;
+    // is drawn in both parts, the cursor in the part of the active cell asked for, else of its first row.
+    const into = to ? partOf(cell && inside(to, cell.row, cell.col) ? cell.row : to.top) : body;
     if (to && (body.map.drawn(to.bottom) >= size.rows || to.right >= size.cols)) { wanted.row = Math.max(wanted.row, to.bottom); wanted.col = Math.max(wanted.col, to.right); drive.structure?.(); }
-    if (to) spread(to, into, (p, drawn) => ({ columns: CompactSelection.empty(), rows: CompactSelection.empty(), current: { cell: [p === into ? to.left : drawn.left, drawn.top], range: rect(drawn), rangeStack: [] } }));
+    // The active cell put where it was asked to be, in its part's share: a choice made after would let go of the other part's.
+    const home = cell && to && partOf(cell.row) === into ? clip(into, { top: cell.row, bottom: cell.row, left: cell.col, right: cell.col }) : null;
+    if (to) spread(to, into, (p, drawn) => ({ columns: CompactSelection.empty(), rows: CompactSelection.empty(), current: { cell: p !== into ? [drawn.left, drawn.top] : home ? [cell!.col, home.top] : [to.left, drawn.top], range: rect(drawn), rangeStack: [] } }));
     else for (const p of parts) choose(p, NO_SELECTION);
-    // The active cell put where it was asked to be, in the part the range starts in (a choice in the other would let go of this one's share).
-    const drawn = cell && to && partOf(cell.row) === into ? clip(into, { top: cell.row, bottom: cell.row, left: cell.col, right: cell.col }) : null, held = into.current.current;
-    if (drawn && held) choose(into, { ...into.current, current: { ...held, cell: [cell!.col, drawn.top] } });
     roaming = false; setOthers(keep, at); tell();
   };
   const api: SheetGrid = {
@@ -983,9 +1075,7 @@ export function mountGrid(element: HTMLElement, options: GridOptions): SheetGrid
         if (was && cell && !columns && (hiddenCols.has(cell.col) || !parts.some((p) => clip(p, was)))) return void api.select({ top: cell.row, bottom: cell.row, left: cell.col, right: cell.col });
         if (!was || columns || (versions === parts.map((p) => p.map.version).join() && freeze === frozenRows)) return;
         if (rows) spread(was, partOf(was.top), (_, drawn) => ({ columns: CompactSelection.empty(), rows: CompactSelection.fromSingleSelection([drawn.top, drawn.bottom + 1]) }));
-        else select(was, others, slot);
-        if (cell && !rows) { const into = partOf(cell.row), drawn = clip(into, { top: cell.row, bottom: cell.row, left: cell.col, right: cell.col }), held = into.current.current;
-          if (drawn && held) choose(into, { ...into.current, current: { ...held, cell: [cell.col, drawn.top] } }); }
+        else select(was, others, slot, cell ?? undefined);
         // Frozen rows put back are mounted a few frames after this, and their canvas takes the keyboard only once laid out: tried each frame till then.
         const follow = (frames: number) => {
           if (document.activeElement !== document.body && !parts.some((p) => p !== owner && p.host?.contains(document.activeElement))) return;
@@ -1066,7 +1156,7 @@ export function mountGrid(element: HTMLElement, options: GridOptions): SheetGrid
     scroll: (to) => { if (to) { const drawn = clip(body, { top: to.row, bottom: to.row, left: to.col, right: to.col }); body.editor?.scrollTo(to.col, drawn?.top ?? 0, "both", 0, 0, { hAlign: "start", vAlign: "start" }); } return { row: body.map.sheet(body.view.y), col: body.view.x }; },
     focus: () => owner.editor?.focus(),
     round: (down, by) => round(owner, down, by),
-    destroy: () => { stop(); element.removeEventListener("pointerdown", sweep); element.removeEventListener("pointerdown", extend, true); element.removeEventListener("pointerdown", press, true); removeEventListener("pointerup", letGo); element.removeEventListener("dblclick", autofit); removeEventListener("pointerup", ctrl, true); removeEventListener("copy", clipped, true); removeEventListener("cut", clipped, true); removeEventListener("paste", pasted, true); root.unmount(); },
+    destroy: () => { stop(); element.removeEventListener("pointerdown", sweep); element.removeEventListener("pointerdown", extend, true); element.removeEventListener("pointerdown", press, true); element.removeEventListener("pointerdown", across, true); removeEventListener("pointerup", letGo); element.removeEventListener("dblclick", autofit); removeEventListener("pointerup", ctrl, true); removeEventListener("copy", clipped, true); removeEventListener("cut", clipped, true); removeEventListener("paste", pasted, true); root.unmount(); },
   };
   return api;
 }
