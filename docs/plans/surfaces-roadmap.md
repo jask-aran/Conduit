@@ -179,8 +179,8 @@ are the reference unless there is a reason to differ. Storage and xlsx: `docs/pl
 - [ ] Gridlines cross overflowing text; Delete cells… and Insert cells… start on left/right where Excel starts on
   up/down for a block wider than tall; the dropdown options dialog draws each colour picker above its Up and Delete;
   at a 1,600 px window the ribbon folds into "Format" once the undo group gains its chevron.
-- [ ] Opening a sheet: the grid, tabs and canvases appear about 350 ms after the pane's first paint, and the margin's
-  height jumps; the cell menu's second frame is about 20 ms (its rows' icons are built as JSX by the caller).
+- [ ] The cell menu's open is 12 to 20 ms (36 rows built each open); a typed cell's Enter is 5 to 9 ms, 13 to 16 ms the
+  first in a page (the Yjs write and Glide's redraw in the keydown); an artifact slower than 400 ms still shows a spinner.
 - [ ] Charts, waiting on the owner: a selected chart's brightened edge (DESIGN's no-outline rule); series inks not run
   through a palette check; charts draw over frozen rows; a moved chart snaps to the cell under its corner; the ask box
   under the tools at 1,100 px covers the margin's top card.
