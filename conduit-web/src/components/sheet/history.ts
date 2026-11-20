@@ -106,8 +106,8 @@ export function createSheetHistory(doc: Y.Doc, scope: Scoped[], send: (op: Sheet
     clear: () => { um.clear(); changed(); },
     undo: (count?: number) => walk(true, count),
     redo: (count?: number) => walk(false, count),
-    /** The id of the latest step begun. */
-    last: () => next - 1,
+    /** How many steps have changed something: a step begun for a key that did nothing (Ctrl held to add a range) leaves it as it was. */
+    last: () => made,
     canUndo: () => um.canUndo(),
     canRedo: () => um.canRedo(),
     steps: () => ({ undo: labels(um.undoStack), redo: labels(um.redoStack) }),

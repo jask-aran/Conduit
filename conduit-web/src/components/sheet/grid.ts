@@ -507,9 +507,10 @@ export function mountGrid(element: HTMLElement, options: GridOptions): SheetGrid
         event.cancel();
         // From a merge, past its edge.
         const prior = picked(), home = mergeAt(p.map.sheet(cell[1]), cell[0]), col = step[0] ? nextShown(step[0] < 0 ? home?.left ?? cell[0] : home?.right ?? cell[0], step[0]) : cell[0];
-        const row = step[1] && home ? Math.max(0, step[1] < 0 ? home.top - 1 : home.bottom + 1) : p.map.sheet(Math.max(0, Math.min((p === head ? size.head : size.rows) - 1, cell[1] + step[1])));
+        const row = step[1] && home ? Math.max(0, step[1] < 0 ? home.top - 1 : home.bottom + 1) : rowOfLine(Math.max(0, Math.min(headLines() + size.rows - 1, lineOf(p.map.sheet(cell[1])) + step[1])));
         if (prior && (!roaming || prior.top !== prior.bottom || prior.left !== prior.right)) addRange(prior);
         select({ top: row, bottom: row, left: col, right: col }, others, slot); roaming = true;
+        if (partOf(row) !== p) partOf(row).editor?.focus();
         return;
       }
       // An arrow from whole columns or rows goes on from their active cell, to one cell.
