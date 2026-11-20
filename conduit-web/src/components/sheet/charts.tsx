@@ -56,7 +56,7 @@ export default function SheetCharts(props: { look: Y.Map<number | string>; model
   // The layer covers the cells and clips what runs past them: placed in the frame it stands in.
   const spot = createMemo((): JSX.CSSProperties => {
     const frame = area(), base = layer()?.offsetParent?.getBoundingClientRect();
-    return frame && base ? { left: `${frame.left - base.left}px`, top: `${frame.top - base.top}px`, width: `${frame.width}px`, height: `${frame.height}px` } : { visibility: "hidden" };
+    return !list().length ? { display: "none" } : frame && base ? { left: `${frame.left - base.left}px`, top: `${frame.top - base.top}px`, width: `${frame.width}px`, height: `${frame.height}px` } : { visibility: "hidden" };
   });
   return <div ref={setLayer} class="ui-sheet-charts" style={spot()}>
     <Index each={list()}>{(chart) => {

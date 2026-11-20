@@ -95,7 +95,7 @@ export function SheetFoot(props: { tabs: SheetTabs; id: string; format?: (range:
     // A long press opens the menu, and the lift's click must not then show the tab and take the keyboard, which shuts it.
     let held = false;
     return <Show when={renaming() === tab.id} fallback={
-      <ContextMenu placement="bottom-start" onOpenChange={(open) => { held = open; }}>
+      <ContextMenu now placement="bottom-start" onOpenChange={(open) => { held = open; }}>
         <ContextMenuTrigger as={(attrs: Omit<JSX.HTMLAttributes<HTMLSpanElement>, "draggable">) => <PaneTab id={tab.id} lit={tabs.shown() === tab.id} title={tab.name}
           icon={tabs.color(tab.id) ? <Dot style={{ color: inkOf(tabs.color(tab.id)!) }} /> : undefined}
           onOpen={() => { if (!held) { tabs.show(tab.id); tabs.focus(); } }} drag={mergeProps(attrs, {

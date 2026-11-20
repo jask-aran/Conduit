@@ -65,8 +65,9 @@ export const DropdownMenu = Object.assign((props: ComponentProps<typeof KMenu>) 
   overlayHaptics(() => props.open);
   return <KMenu overflowPadding={padding} gutter={gap} {...props} onOpenChange={(open) => { haptic(open ? "open" : "dismiss"); props.onOpenChange?.(open); }} />;
 }, KMenu);
-export const ContextMenu = (props: ParentProps<{ placement?: "right-start" | "bottom-start"; onOpenChange?: (open: boolean) => void }>) =>
-  <Show when={rowMenusAttached()} fallback={<RowMenuDeferred.Provider value={true}>{props.children}</RowMenuDeferred.Provider>}>
+/** `now`: the menu of one surface, made with it, so its trigger is never made again when row menus attach (a sheet's grid). */
+export const ContextMenu = (props: ParentProps<{ placement?: "right-start" | "bottom-start"; now?: boolean; onOpenChange?: (open: boolean) => void }>) =>
+  <Show when={props.now || rowMenusAttached()} fallback={<RowMenuDeferred.Provider value={true}>{props.children}</RowMenuDeferred.Provider>}>
     <KContextMenu modal={false} fitViewport overflowPadding={edgePadding()} placement={props.placement ?? "right-start"} onOpenChange={(open) => { haptic(open ? "hold" : "dismiss"); props.onOpenChange?.(open); }}>{props.children}</KContextMenu>
   </Show>;
 const RowMenuDeferred = createContext(false);
