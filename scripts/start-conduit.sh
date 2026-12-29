@@ -235,7 +235,7 @@ setup() {
       --locked \
       --no-dev \
       --no-install-project \
-      --python 3.13 \
+      --python 3.14 \
       --managed-python
   (cd "$WEB_DIR" && PATH="$WORKING_FILES_DIR/.venv/bin:$PATH" npm ci)
 }
