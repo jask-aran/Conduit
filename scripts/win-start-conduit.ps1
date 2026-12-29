@@ -446,7 +446,7 @@ function Setup {
   try {
     [Environment]::SetEnvironmentVariable("UV_CACHE_DIR", $uvCacheDir, "Process")
     [Environment]::SetEnvironmentVariable("UV_PYTHON_INSTALL_DIR", $uvPythonInstallDir, "Process")
-    & $uvCommand sync --project $workingFilesDir --locked --no-dev --no-install-project --python 3.13 --managed-python
+    & $uvCommand sync --project $workingFilesDir --locked --no-dev --no-install-project --python 3.14 --managed-python
     if ($LASTEXITCODE -ne 0) {
       throw "uv sync failed with exit code $LASTEXITCODE."
     }

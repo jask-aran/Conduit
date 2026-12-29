@@ -341,7 +341,7 @@ sync_python() {
   fi
   env UV_CACHE_DIR="$tools/uv-cache" UV_PYTHON_INSTALL_DIR="$tools/python" \
     "$uv" sync --project "$CURRENT/conduit-web/python" --locked --no-dev --no-install-project \
-    --python 3.13 --managed-python --quiet
+    --python 3.14 --managed-python --quiet
 }
 
 TTY=/dev/tty
