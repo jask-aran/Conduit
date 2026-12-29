@@ -930,7 +930,7 @@ export function MarkupTool(props: { host: MarkupHost; mode: Mode; onMode: (mode:
 
   return <Portal>
     <MarkupLayer ref={(element) => { layer = element; }} grounded={can.grounded} select={select()} text={pointerTool() === "quote" && showing() === "page"} frozen={showing() === "screenshot" ? picture()?.url : undefined} hidden={taking() || props.hidden}>
-      <For each={selections}>{(selection) => <Show when={floats(selection) && selection.on === showing()}>
+      <For each={selections}>{(selection) => <Show when={floats(selection) && selection.on === showing() && !(selection.sent && resolvedOf(selection.sent))}>
         <Show when={selection.drawings} fallback={<Show when={selection.place} fallback={<MarkupMark kind="chosen" box={box(selection.elements)} tag={tagOf(selection)} current={openId() === selection.id} onOpen={() => openCard(selection)} />}>{(place) => <Show when={drawsPlaces}>
           <Index each={linesNow(place())}>{(line, at) => <MarkupMark kind="quote" box={line()} tag={at ? undefined : tagOf(selection)} current={openId() === selection.id} onOpen={at ? undefined : () => openCard(selection)} />}</Index></Show>}</Show>}>{(drawings) => <>
           <For each={drawings()}>{(drawing, at) => drawing.kind === "text"
@@ -962,7 +962,7 @@ export function MarkupTool(props: { host: MarkupHost; mode: Mode; onMode: (mode:
       <Show when={alone() && thread()}>{(item) => <>
         <MarkupNotes lift={barLift()}>
           <Show when={saidOf(null).length || replyTo() === null}><MarkupNote ref={(element) => { noteField = element; }} open={replyTo() === null} tag="" name={item().by ?? "The item"} said={saidOf(null)} by={item().by ?? undefined} state={item().working ? { label: "Working on it", busy: true } : undefined} placeholder="Write back" value={reply()} onOpen={() => { setReply(""); setReplyTo(null); queueMicrotask(() => noteField?.focus()); }} onInput={setReply} onSay={() => void answer()} /></Show>
-          <For each={item().comments}>{(comment) => <MarkupNote ref={(element) => { noteField = element; }} open={replyTo() === comment.n} tag={String(comment.n)} name={comment.name} words={comment.comment} said={saidOf(comment.n)} by={item().by ?? undefined} state={stateOf(comment.n)} placeholder="Write back" resolved={comment.resolved}
+          <For each={item().comments.filter((comment) => !comment.resolved)}>{(comment) => <MarkupNote ref={(element) => { noteField = element; }} open={replyTo() === comment.n} tag={String(comment.n)} name={comment.name} words={comment.comment} said={saidOf(comment.n)} by={item().by ?? undefined} state={stateOf(comment.n)} placeholder="Write back" resolved={comment.resolved}
             value={reply()} onOpen={() => { setReply(""); setReplyTo(comment.n); queueMicrotask(() => noteField?.focus()); }} onInput={setReply} onSay={() => void answer()} onResolve={(resolved) => settle(comment.n, resolved)} />}</For>
         </MarkupNotes>
         <MarkupBar out={props.moving} thin={can.thin} thread onBack={leave} view="use" onView={() => {}} tool="select" onTool={() => {}} onNote={() => {}} status={standing()} canSend={false} onSend={() => {}} onClose={props.onClose} />
@@ -976,8 +976,8 @@ export function MarkupTool(props: { host: MarkupHost; mode: Mode; onMode: (mode:
           <MarkupNote key={`${UNSENT}${selection.id}`} float={standsAt()[selection.id] ? { left: `${standsAt()[selection.id]!.left}px`, top: `${standsAt()[selection.id]!.top}px`, width: standsAt()[selection.id]!.width === undefined ? undefined : `${standsAt()[selection.id]!.width}px` } : { opacity: 0 }} open={false} tag={headOf(selection) ? tagOf(selection) : ""} name={headOf(selection) ? titleOf(selection) : ""} quote={selection.quote} source={sourceLine(selection)}
             value={selection.comment} onOpen={() => openNote(selection.id)} onInput={write(selection)} onRemove={() => remove(selection.id)} state={forWhom(selection) ?? { label: "Not sent" }} />
         </Show>}</For>
-        <Show when={selections.some((selection) => !stands(selection) && (!floats(selection) || selection.id !== openId()))}>
-          <MarkupNotes lift={barLift()}><For each={selections}>{(selection) => <Show when={!stands(selection) && (!floats(selection) || selection.id !== openId())}>
+        <Show when={selections.some((selection) => !(selection.sent && resolvedOf(selection.sent)) && !stands(selection) && (!floats(selection) || selection.id !== openId()))}>
+          <MarkupNotes lift={barLift()}><For each={selections}>{(selection) => <Show when={!(selection.sent && resolvedOf(selection.sent)) && !stands(selection) && (!floats(selection) || selection.id !== openId())}>
             <Show when={selection.sent} fallback={<>
             <MarkupNote ref={(element) => { noteField = element; }} open={openId() === selection.id} tag={tagOf(selection)} name={titleOf(selection)} quote={selection.quote} source={sourceLine(selection)} picture={selection.whole ? picture()?.url : selection.preview}
               value={selection.comment} onOpen={() => { if (floats(selection) && props.mode === "select") show(selection.on); openNote(selection.id); }} onInput={write(selection)} onRemove={() => remove(selection.id)} state={forWhom(selection) ?? (lastSent() || offersLive ? { label: "Not sent" } : undefined)} />
